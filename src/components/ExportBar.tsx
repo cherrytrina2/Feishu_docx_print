@@ -1,4 +1,5 @@
 interface ExportBarProps {
+  format: 'docx' | 'xlsx';
   recordCount: number;
   onDownload: () => void;
   onDownloadAll?: () => void;
@@ -8,6 +9,7 @@ interface ExportBarProps {
 }
 
 export function ExportBar({
+  format,
   recordCount,
   onDownload,
   onDownloadAll,
@@ -16,6 +18,7 @@ export function ExportBar({
   busy,
 }: ExportBarProps) {
   const isMulti = recordCount > 1;
+  const kind = format === 'xlsx' ? 'Excel' : 'Word';
 
   return (
     <div className="export-bar">
@@ -25,9 +28,9 @@ export function ExportBar({
         disabled={disabled || busy}
         className="btn-primary"
       >
-        {busy ? '生成中…' : isMulti ? '逐条下载 docx' : '生成并下载 docx'}
+        {busy ? '生成中…' : isMulti ? `逐条下载 ${kind}` : `生成并下载 ${kind}`}
       </button>
-      {isMulti && onDownloadAll && (
+      {format === 'docx' && isMulti && onDownloadAll && (
         <button
           type="button"
           onClick={onDownloadAll}
@@ -37,14 +40,14 @@ export function ExportBar({
           合并为一个 docx
         </button>
       )}
-      <button
+      {format === 'docx' && <button
         type="button"
         onClick={onPrint}
         disabled={disabled || busy}
         className="btn-secondary"
       >
         打印预览
-      </button>
+      </button>}
     </div>
   );
 }

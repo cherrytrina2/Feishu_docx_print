@@ -1,13 +1,16 @@
-# 多维表格 Word 模板打印插件
+# Bondex模版导出
 
-飞书多维表格「设计 Word 模板 + 填充字段数据」打印插件。用 Word 当设计器写占位符，读取多维表格选中记录，用 docxtemplater 渲染生成 docx 并支持浏览器打印。功能等价于飞书官方收费「排版打印」插件。
+飞书多维表格固定 Word / Excel 模板导出插件。读取多维表格选中记录，填充 `.docx` 和 `.xlsx` 模板并下载；Word 模板还支持浏览器打印预览。
+
+模板配置支持按模板设置日期时间字段是否仅输出日期。
 
 ## 功能特性
 
 - 📋 **自动读取选中记录**：在多维表格选中任意记录，插件自动拉取并按字段类型解析
 - 📝 **Word 模板渲染**：用 docxtemplater 把字段值灌入 `.docx` 模板，支持文本/循环/条件
+- 📊 **Excel 模板渲染**：把字段值写入 `.xlsx` 模板单元格，保留样式、公式和工作表布局
 - 🖼️ **图片插入**：附件字段（印章、Logo）通过 `{%字段名}` 插入到 Word
-- 📁 **模板管理**：内置默认运费发票模板，支持上传自定义 `.docx` 模板（存浏览器 IndexedDB）
+- 📁 **模板管理**：内置默认运费发票模板，支持上传 `.docx` / `.xlsx` 模板（存浏览器 IndexedDB）
 - 🖨️ **打印预览**：生成 docx 后用 docx-preview 渲染，调起浏览器打印对话框
 - 🌗 **深浅主题**：跟随飞书多维表格主题切换
 
@@ -18,6 +21,7 @@
 | 构建 | Vite + React 18 + TypeScript |
 | 数据源 | `@lark-base-open/js-sdk` |
 | 渲染引擎 | `docxtemplater` + `pizzip` |
+| Excel 工作簿 | `exceljs` |
 | 图片模块 | `docxtemplater-image-module-free` |
 | 下载 | `file-saver` |
 | 模板存储 | `idb`（IndexedDB） |
@@ -57,7 +61,7 @@ npm run gen:template
 
 ## 模板占位符语法
 
-在 Word（或 WPS）里设计模板，按以下语法写占位符。**注意：占位符要整体输入，避免被输入法/自动更正拆成多段格式不同的文字，否则 docxtemplater 会报"未闭合标签"错误。**
+在 Word（或 WPS）里设计 `.docx` 模板，按以下语法写占位符。**注意：占位符要整体输入，避免被输入法/自动更正拆成多段格式不同的文字，否则 docxtemplater 会报"未闭合标签"错误。**
 
 ### 文本占位符
 
@@ -97,6 +101,10 @@ npm run gen:template
 {#is_paid}已付款{/is_paid}{^is_paid}未付款{/is_paid}
 ```
 
+### Excel 模板
+
+上传 `.xlsx` 模板，在目标单元格中写 `{字段名}`。导出时会替换所有工作表中的占位符，并按每条选中记录分别生成文件。Excel 模板暂不支持循环行、图片占位符或旧版 `.xls` 文件。
+
 ## 字段类型映射
 
 插件按多维表格字段类型自动解析为字符串：
@@ -128,6 +136,7 @@ npm run gen:template
 │   │   ├── fieldParser.ts                  # 字段值解析
 │   │   ├── attachmentService.ts            # 附件转二进制
 │   │   ├── templateRenderer.ts             # docxtemplater 渲染
+│   │   ├── excelTemplateRenderer.ts        # Excel 模板渲染
 │   │   └── templateStore.ts                # IndexedDB 模板存储
 │   ├── hooks/                              # useTheme / useSelection
 │   └── types.ts

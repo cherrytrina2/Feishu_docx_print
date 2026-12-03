@@ -19,6 +19,7 @@ export function TemplateMappingEditor({
 }: TemplateMappingEditorProps) {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [fileNamePattern, setFileNamePattern] = useState(DEFAULT_FILE_NAME_PATTERN);
+  const [dateOnly, setDateOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const templateId = template?.id ?? '';
@@ -27,7 +28,8 @@ export function TemplateMappingEditor({
   useEffect(() => {
     setDraft(template?.fieldMappings ?? {});
     setFileNamePattern(template?.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN);
-  }, [templateId, template?.fieldMappings]);
+    setDateOnly(template?.dateOnly ?? false);
+  }, [templateId, template?.fieldMappings, template?.dateOnly]);
 
   const fields = useMemo(() => {
     const safeFieldNames = Array.isArray(fieldNames) ? fieldNames : [];
@@ -37,6 +39,7 @@ export function TemplateMappingEditor({
   const settings = (): TemplateSettings => ({
     fieldMappings: Object.fromEntries(Object.entries(draft).filter(([, value]) => value)),
     fileNamePattern: fileNamePattern.trim() || DEFAULT_FILE_NAME_PATTERN,
+    dateOnly,
   });
 
   const handleSave = async () => {
@@ -120,7 +123,14 @@ export function TemplateMappingEditor({
           placeholder={DEFAULT_FILE_NAME_PATTERN}
           maxLength={120}
         />
-        <span className="filename-rule-hint">使用 <code>{'{字段名}'}</code> 插入字段值；扩展名 <code>.docx</code> 会自动补上。</span>
+        <span className="filename-rule-hint">使用 <code>{'{字段名}'}</code> 插入字段值；扩展名 <code>.{template.format === 'xlsx' ? 'xlsx' : 'docx'}</code> 会自动补上。</span>
+      </label>
+      <label className="date-only-setting">
+        <span className="filename-rule-title">日期时间格式</span>
+        <span className="date-only-option">
+          <input type="checkbox" checked={dateOnly} onChange={(event) => setDateOnly(event.target.checked)} />
+          日期、创建时间和修改时间字段仅导出日期（YYYY-MM-DD）
+        </span>
       </label>
       <div className="mapping-actions">
         <button type="button" className="btn-primary btn-sm" onClick={handleSave} disabled={busy}>

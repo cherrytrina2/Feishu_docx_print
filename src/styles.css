@@ -330,6 +330,22 @@ body {
   color: var(--text-muted);
   font-size: 11px;
 }
+.date-only-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+.date-only-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.date-only-option input {
+  margin: 0;
+}
 .mapping-message {
   margin-top: 8px;
   color: var(--primary);

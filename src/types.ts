@@ -11,6 +11,8 @@ export interface TemplateMeta {
   fileNamePattern?: string;
   /** 云端模板所属的一级文件夹；本地模板无需设置。 */
   folderId?: string;
+  format?: 'docx' | 'xlsx';
+  dateOnly?: boolean;
 }
 
 /** 存储在 IndexedDB 中的完整模板（含二进制） */
@@ -29,6 +31,7 @@ export interface TemplateFolder {
 export interface TemplateSettings {
   fieldMappings: Record<string, string>;
   fileNamePattern: string;
+  dateOnly: boolean;
 }
 
 export const DEFAULT_FILE_NAME_PATTERN = '运费发票-{主单号}-{分单号}';

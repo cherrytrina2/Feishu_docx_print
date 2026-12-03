@@ -1,7 +1,7 @@
 {
-  "name": "lark-base-word-print-plugin",
+  "name": "bondex-template-export-plugin",
   "version": "1.0.0",
-  "description": "飞书多维表格「设计 Word 模板 + 填充字段数据」打印插件",
+  "description": "Bondex Word / Excel 模版导出插件",
   "type": "module",
   "output": "dist",
   "scripts": {
@@ -16,6 +16,7 @@
     "docx-preview": "^0.3.4",
     "docxtemplater": "^3.50.0",
     "docxtemplater-image-module-free": "^1.1.1",
+    "exceljs": "^4.4.0",
     "file-saver": "^2.0.5",
     "idb": "^8.0.0",
     "pizzip": "^3.1.7",

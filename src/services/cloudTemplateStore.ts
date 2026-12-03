@@ -12,6 +12,7 @@ const FIELD_NAME = '模板名称';
 const FIELD_FILE = '模板文件';
 const FIELD_MAPPINGS = '映射配置';
 const FIELD_FILE_NAME_PATTERN = '导出命名规则';
+const FIELD_DATE_ONLY = '日期时间仅输出日期';
 const FIELD_FOLDER_ID = '文件夹ID';
 const FIELD_FOLDER_NAME = '文件夹名称';
 
@@ -20,6 +21,7 @@ type FieldIds = {
   file: string | null;
   mappings: string | null;
   fileNamePattern: string | null;
+  dateOnly: string | null;
   folderId: string | null;
 };
 
@@ -46,12 +48,13 @@ async function getOrCreateTemplateTable(createIfMissing = false): Promise<ITable
         { name: FIELD_FILE, type: FieldType.Attachment },
         { name: FIELD_MAPPINGS, type: FieldType.Text },
         { name: FIELD_FILE_NAME_PATTERN, type: FieldType.Text },
+        { name: FIELD_DATE_ONLY, type: FieldType.Text },
         { name: FIELD_FOLDER_ID, type: FieldType.Text },
       ],
     });
     return bitable.base.getTableById(created.tableId);
   }
-  await ensureTextFields(table, [FIELD_MAPPINGS, FIELD_FILE_NAME_PATTERN, FIELD_FOLDER_ID]);
+  await ensureTextFields(table, [FIELD_MAPPINGS, FIELD_FILE_NAME_PATTERN, FIELD_DATE_ONLY, FIELD_FOLDER_ID]);
   return table;
 }
 
@@ -105,14 +108,15 @@ async function findFieldId(table: ITable, fieldName: string): Promise<string | n
 }
 
 async function getTemplateFieldIds(table: ITable): Promise<FieldIds> {
-  const [name, file, mappings, fileNamePattern, folderId] = await Promise.all([
+  const [name, file, mappings, fileNamePattern, dateOnly, folderId] = await Promise.all([
     findFieldId(table, FIELD_NAME),
     findFieldId(table, FIELD_FILE),
     findFieldId(table, FIELD_MAPPINGS),
     findFieldId(table, FIELD_FILE_NAME_PATTERN),
+    findFieldId(table, FIELD_DATE_ONLY),
     findFieldId(table, FIELD_FOLDER_ID),
   ]);
-  return { name, file, mappings, fileNamePattern, folderId };
+  return { name, file, mappings, fileNamePattern, dateOnly, folderId };
 }
 
 function extractFieldText(fields: Record<string, unknown>, fieldId: string | null): string {
@@ -152,12 +156,15 @@ function extractMappingsField(fields: Record<string, unknown>, fieldId: string |
 function extractAttachmentInfo(
   fields: Record<string, unknown>,
   fileFieldId: string | null,
-): { token: string; fieldId: string } | null {
+): { token: string; fieldId: string; name?: string } | null {
   if (!fileFieldId || !Array.isArray(fields?.[fileFieldId])) return null;
   for (const value of fields[fileFieldId] as unknown[]) {
     if (!value || typeof value !== 'object') continue;
     const token = (value as Record<string, unknown>).token;
-    if (typeof token === 'string' && token) return { token, fieldId: fileFieldId };
+    if (typeof token === 'string' && token) {
+      const name = (value as Record<string, unknown>).name;
+      return { token, fieldId: fileFieldId, name: typeof name === 'string' ? name : undefined };
+    }
   }
   return null;
 }
@@ -232,6 +239,8 @@ export async function listCloudTemplates(): Promise<TemplateMeta[]> {
         fieldMappings: extractMappingsField(record.fields, fieldIds.mappings),
         fileNamePattern: normalizePattern(extractFieldText(record.fields, fieldIds.fileNamePattern)),
         folderId: extractFieldText(record.fields, fieldIds.folderId) || undefined,
+        format: extractAttachmentInfo(record.fields, fieldIds.file)?.name?.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx',
+        dateOnly: extractFieldText(record.fields, fieldIds.dateOnly) === 'true',
       });
     }
     return templates;
@@ -264,6 +273,8 @@ export async function getCloudTemplate(id: string): Promise<StoredTemplate | und
       fieldMappings: extractMappingsField(record.fields, fieldIds.mappings),
       fileNamePattern: normalizePattern(extractFieldText(record.fields, fieldIds.fileNamePattern)),
       folderId: extractFieldText(record.fields, fieldIds.folderId) || undefined,
+      format: attachment.name?.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx',
+      dateOnly: extractFieldText(record.fields, fieldIds.dateOnly) === 'true',
     };
   } catch (error) {
     throw new Error('下载模板失败：' + (error instanceof Error ? error.message : String(error)));
@@ -277,6 +288,8 @@ export async function saveCloudTemplate(
   fieldMappings: Record<string, string>,
   fileNamePattern: string,
   folderId: string,
+  format: 'docx' | 'xlsx' = 'docx',
+  dateOnly = false,
 ): Promise<string> {
   const normalizedFolderId = folderId.trim();
   if (!normalizedFolderId) throw new Error('请选择要上传到的文件夹');
@@ -284,12 +297,15 @@ export async function saveCloudTemplate(
     const table = await getOrCreateTemplateTable(true);
     if (!table) throw new Error('无法创建模板库表');
     const fieldIds = await getTemplateFieldIds(table);
-    if (!fieldIds.name || !fieldIds.file || !fieldIds.mappings || !fieldIds.fileNamePattern || !fieldIds.folderId) {
+    if (!fieldIds.name || !fieldIds.file || !fieldIds.mappings || !fieldIds.fileNamePattern || !fieldIds.folderId || !fieldIds.dateOnly) {
       throw new Error('模板库表缺少必要字段，请刷新后重试');
     }
-    const fileName = name.toLowerCase().endsWith('.docx') ? name : `${name}.docx`;
+    const extension = format === 'xlsx' ? '.xlsx' : '.docx';
+    const fileName = name.toLowerCase().endsWith(extension) ? name : `${name}${extension}`;
     const file = new File([buffer], fileName, {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      type: format === 'xlsx'
+        ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     });
     const tokens = await bitable.base.batchUploadFile([file]);
     const fileToken = Array.isArray(tokens) ? tokens[0] : undefined;
@@ -299,9 +315,10 @@ export async function saveCloudTemplate(
     const recordId = await table.addRecord({
       fields: {
         [fieldIds.name]: [{ type: 'text', text: name }],
-        [fieldIds.file]: [{ token: fileToken, name: fileName, size: buffer.byteLength, type: 'docx', timeStamp: Date.now() }],
+        [fieldIds.file]: [{ token: fileToken, name: fileName, size: buffer.byteLength, type: format, timeStamp: Date.now() }],
         [fieldIds.mappings]: [{ type: 'text', text: JSON.stringify(mappings) }],
         [fieldIds.fileNamePattern]: [{ type: 'text', text: pattern }],
+        [fieldIds.dateOnly]: [{ type: 'text', text: String(dateOnly) }],
         [fieldIds.folderId]: [{ type: 'text', text: normalizedFolderId }],
       },
     } as unknown as IRecordValue);
@@ -309,7 +326,8 @@ export async function saveCloudTemplate(
     if (!saved?.fields ||
       !sameMappings(extractMappingsField(saved.fields, fieldIds.mappings), mappings) ||
       extractFieldText(saved.fields, fieldIds.fileNamePattern) !== pattern ||
-      extractFieldText(saved.fields, fieldIds.folderId) !== normalizedFolderId) {
+      extractFieldText(saved.fields, fieldIds.folderId) !== normalizedFolderId ||
+      extractFieldText(saved.fields, fieldIds.dateOnly) !== String(dateOnly)) {
       throw new Error('模板已上传，但配置回读不一致，请重试');
     }
     return recordId;

@@ -48,6 +48,8 @@ export async function listTemplates(): Promise<TemplateMeta[]> {
       createdAt: t.createdAt,
       fieldMappings: t.fieldMappings ?? {},
       fileNamePattern: t.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
+      format: t.format ?? 'docx',
+      dateOnly: t.dateOnly ?? false,
     }))
     .sort((a, b) => {
       if (a.isBuiltin !== b.isBuiltin) return a.isBuiltin ? -1 : 1;
@@ -67,6 +69,8 @@ export interface NewTemplateInput {
   id?: string;
   fieldMappings?: Record<string, string>;
   fileNamePattern?: string;
+  format?: 'docx' | 'xlsx';
+  dateOnly?: boolean;
 }
 
 export async function saveTemplate(input: NewTemplateInput): Promise<string> {
@@ -80,6 +84,8 @@ export async function saveTemplate(input: NewTemplateInput): Promise<string> {
     createdAt: Date.now(),
     fieldMappings: input.fieldMappings ?? {},
     fileNamePattern: normalizeFileNamePattern(input.fileNamePattern),
+    format: input.format ?? 'docx',
+    dateOnly: input.dateOnly ?? false,
   };
   await db.put(STORE, record);
   return id;
@@ -110,6 +116,7 @@ export async function updateTemplateSettings(
     ...existing,
     fieldMappings: settings.fieldMappings ?? {},
     fileNamePattern: normalizeFileNamePattern(settings.fileNamePattern),
+    dateOnly: settings.dateOnly ?? false,
   });
 }
 
@@ -140,6 +147,7 @@ export async function ensureBuiltinTemplate(): Promise<void> {
     createdAt: existing?.createdAt ?? 0,
     fieldMappings: existing?.fieldMappings ?? {},
     fileNamePattern: existing?.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
+    dateOnly: existing?.dateOnly ?? false,
   });
 }
 

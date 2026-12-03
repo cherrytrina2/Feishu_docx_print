@@ -45,7 +45,7 @@ export function TemplateSelector({
 
       {safeTemplates.length === 0 ? (
         <div className="tpl-empty">
-          <div>暂无模板，点击下方按钮从云端模板库导入，或直接上传 .docx 文件</div>
+          <div>暂无模板，点击下方按钮从云端模板库导入，或直接上传 .docx / .xlsx 文件</div>
           <div className="tpl-empty-actions">
             {onOpenLibrary && (
               <button type="button" className="btn-primary btn-sm" onClick={onOpenLibrary}>
@@ -72,7 +72,7 @@ export function TemplateSelector({
             {!selectedId && <option value="">-- 请选择模板 --</option>}
             {safeTemplates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name}
+                {t.name}（{t.format === 'xlsx' ? 'Excel' : 'Word'}）
               </option>
             ))}
           </select>
@@ -102,14 +102,13 @@ export function TemplateSelector({
       <input
         ref={fileRef}
         type="file"
-        accept=".docx"
+        accept=".docx,.xlsx"
         onChange={handleFile}
         style={{ display: 'none' }}
       />
 
       <div className="tpl-tip">
-        Word 中用 <code>{'{字段名}'}</code> 插入文本，用 <code>{'{%图片字段}'}</code> 插入图片，用{' '}
-        <code>{'{#明细字段}...{/明细字段}'}</code> 插入循环明细。
+        Word 模板支持文本、图片和循环占位符；Excel 模板在单元格中使用 <code>{'{字段名}'}</code> 插入字段值。
       </div>
     </div>
   );

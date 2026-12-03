@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FieldType } from '@lark-base-open/js-sdk';
 import { useTheme } from './hooks/useTheme';
 import { useSelection } from './hooks/useSelection';
 import { TemplateSelector } from './components/TemplateSelector';
@@ -113,7 +114,7 @@ export default function App() {
             fieldNames.add(field.name);
           }
         }
-        const report = buildTemplateAudit(tpl.buffer, [...fieldNames], tpl.fieldMappings ?? {});
+        const report = await buildTemplateAudit(tpl.buffer, [...fieldNames], tpl.fieldMappings ?? {}, tpl.format ?? 'docx');
         if (!cancelled) setTemplateAudit(report);
       } catch {
         if (!cancelled) setTemplateAudit(null);
@@ -131,10 +132,13 @@ export default function App() {
   };
 
   const handleUpload = async (file: File) => {
+    const format = file.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx';
+    if (format === 'docx' && !file.name.toLowerCase().endsWith('.docx')) throw new Error('仅支持 .docx 和 .xlsx 模板');
     const buffer = await file.arrayBuffer();
-    const name = file.name.replace(/\.docx$/i, '');
-    await saveTemplate({ name, buffer });
+    const name = file.name.replace(/\.(docx|xlsx)$/i, '');
+    const id = await saveTemplate({ name, buffer, format });
     await reloadTemplates();
+    setSelectedId(id);
   };
 
   // 从云端导入到本地
@@ -149,6 +153,8 @@ export default function App() {
       buffer: tpl.buffer,
       fieldMappings: tpl.fieldMappings ?? {},
       fileNamePattern: tpl.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
+      format: tpl.format ?? 'docx',
+      dateOnly: tpl.dateOnly ?? false,
     });
     await reloadTemplates();
     setSelectedId(newId);
@@ -208,21 +214,26 @@ export default function App() {
       tpl.fieldMappings ?? {},
       tpl.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
       folderId,
+      tpl.format ?? 'docx',
+      tpl.dateOnly ?? false,
     );
     await loadCloudTemplates();
     setPendingLibraryUpload(null);
     setErrors([]);
   };
 
-  const doRenderOne = async (recordData: Record<string, unknown>): Promise<Blob | null> => {
+  const doRenderOne = async (record: (typeof records)[number]): Promise<Blob | null> => {
     if (!selectedId) return null;
     const tpl = await getTemplate(selectedId);
     if (!tpl) {
       setErrors(['模板不存在，请重新选择']);
       return null;
     }
-    const mappedData = applyTemplateMapping(recordData, tpl.fieldMappings ?? {});
-    const result = renderTemplate(tpl.buffer, mappedData);
+    const sourceData = applyDateOnly(record.data, record.fields, tpl.dateOnly ?? false);
+    const mappedData = applyTemplateMapping(sourceData, tpl.fieldMappings ?? {});
+    const result = tpl.format === 'xlsx'
+      ? await (await import('./services/excelTemplateRenderer')).renderExcelTemplate(tpl.buffer, mappedData)
+      : renderTemplate(tpl.buffer, mappedData);
     if (result.ok) return result.blob;
     setErrors(formatRenderErrors(result.errors));
     return null;
@@ -234,10 +245,11 @@ export default function App() {
     setErrors([]);
     try {
       for (const record of records) {
-        const blob = await doRenderOne(record.data);
+        const blob = await doRenderOne(record);
         if (blob) {
-          const mappedData = applyTemplateMapping(record.data, currentTemplate?.fieldMappings ?? {});
-          saveAs(blob, buildExportFileName(mappedData, currentTemplate?.fileNamePattern));
+          const sourceData = applyDateOnly(record.data, record.fields, currentTemplate?.dateOnly ?? false);
+          const mappedData = applyTemplateMapping(sourceData, currentTemplate?.fieldMappings ?? {});
+          saveAs(blob, buildExportFileName(mappedData, currentTemplate?.fileNamePattern, currentTemplate?.format));
         }
       }
     } catch (e) {
@@ -253,11 +265,15 @@ export default function App() {
     setErrors([]);
     try {
       const tpl = await getTemplate(selectedId!);
+      if (tpl?.format === 'xlsx') return;
       if (!tpl) {
         setErrors(['模板不存在']);
         return;
       }
-      const recordsData = records.map((r) => applyTemplateMapping(r.data, tpl.fieldMappings ?? {}));
+      const recordsData = records.map((r) => applyTemplateMapping(
+        applyDateOnly(r.data, r.fields, tpl.dateOnly ?? false),
+        tpl.fieldMappings ?? {},
+      ));
       const result = renderMergedTemplate(tpl.buffer, recordsData);
       if (result.ok) {
         saveAs(result.blob, `运费发票-批量-${Date.now()}.docx`);
@@ -277,7 +293,7 @@ export default function App() {
     setErrors([]);
     try {
       if (records.length === 1) {
-        const blob = await doRenderOne(records[0].data);
+        const blob = await doRenderOne(records[0]);
         if (blob) setPreviewBlob(blob);
       } else {
         const tpl = await getTemplate(selectedId!);
@@ -285,7 +301,10 @@ export default function App() {
           setErrors(['模板不存在']);
           return;
         }
-        const recordsData = records.map((r) => applyTemplateMapping(r.data, tpl.fieldMappings ?? {}));
+        const recordsData = records.map((r) => applyTemplateMapping(
+          applyDateOnly(r.data, r.fields, tpl.dateOnly ?? false),
+          tpl.fieldMappings ?? {},
+        ));
         const result = renderMergedTemplate(tpl.buffer, recordsData);
         if (result.ok) {
           setPreviewBlob(result.blob);
@@ -308,7 +327,7 @@ export default function App() {
   return (
     <div className={`app ${themeClass}`}>
       <header className="app-header no-print">
-        <h1>Word 模板打印</h1>
+        <h1>Bondex模版导出</h1>
         <div className="header-actions">
           <button
             type="button"
@@ -416,6 +435,7 @@ export default function App() {
       )}
 
       <ExportBar
+        format={currentTemplate?.format ?? 'docx'}
         recordCount={recordCount}
         onDownload={handleDownload}
         onDownloadAll={recordCount > 1 ? handleDownloadAll : undefined}
@@ -452,13 +472,33 @@ function sanitizeFileName(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
 }
 
-function buildExportFileName(data: Record<string, unknown>, pattern: string | undefined): string {
-  const rawPattern = (pattern?.trim() || DEFAULT_FILE_NAME_PATTERN).replace(/\.docx$/i, '');
+function applyDateOnly(
+  data: Record<string, unknown>,
+  fields: Array<{ name: string; type: FieldType }>,
+  enabled: boolean,
+): Record<string, unknown> {
+  if (!enabled) return data;
+  const dateTypes = new Set([FieldType.DateTime, FieldType.CreatedTime, FieldType.ModifiedTime]);
+  const result = { ...data };
+  for (const field of fields) {
+    if (!dateTypes.has(field.type)) continue;
+    const value = result[field.name];
+    if (typeof value === 'string') {
+      const date = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+      if (date) result[field.name] = date;
+    }
+  }
+  return result;
+}
+
+function buildExportFileName(data: Record<string, unknown>, pattern: string | undefined, format: 'docx' | 'xlsx' = 'docx'): string {
+  const extension = format === 'xlsx' ? '.xlsx' : '.docx';
+  const rawPattern = (pattern?.trim() || DEFAULT_FILE_NAME_PATTERN).replace(/\.(docx|xlsx)$/i, '');
   const rendered = rawPattern.replace(/\{([^{}]+)\}/g, (_match, rawFieldName: string) => {
     const fieldName = rawFieldName.trim();
     return formatFilenamePart(readFilenameValue(data, fieldName));
   });
-  return `${sanitizeFileName(rendered || '导出文件')}.docx`;
+  return `${sanitizeFileName(rendered || '导出文件')}${extension}`;
 }
 
 /** 命名规则优先读占位符同名字段；默认主/分单号兼容常见英文列名。 */
