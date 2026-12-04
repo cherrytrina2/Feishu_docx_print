@@ -10,6 +10,7 @@ import { buildEngineRecord } from '../textRecord';
 import { renderExcelTemplate } from '../../excelTemplateRenderer';
 import { DOCKET_REPEAT_PRESET } from '../../../config/docketRepeat';
 import { applyDateOnly } from '../../../core/dateOnly';
+import { resolveFileNamePattern } from '../../../core/fileNamePattern';
 import type { EngineRecord, ExcelRepeatConfig } from '../types';
 
 const record = (text: Record<string, string>, raw: Record<string, unknown> = {}): EngineRecord => ({ text, raw });
@@ -70,6 +71,12 @@ describe('record text model', () => {
 });
 
 describe('configuration', () => {
+  it('uses the saved export name rule for repeat exports and preserves legacy repeat patterns', () => {
+    expect(resolveFileNamePattern('batch-{MAWB}', { fileName: 'old-{HAWB}' })).toBe('batch-{MAWB}');
+    expect(resolveFileNamePattern('运费发票-{主单号}-{分单号}', { fileName: '制单信息_{MAWB}' })).toBe('制单信息_{MAWB}');
+    expect(resolveFileNamePattern(undefined, { fileName: 'custom_{Key}' })).toBe('custom_{Key}');
+  });
+
   it('reports JSON and version errors', () => {
     expect(parseExcelRepeatConfig('{')).toMatchObject({ ok: false });
     expect(parseExcelRepeatConfig('{"version":2,"regions":[]}')).toMatchObject({ ok: false, errors: [expect.stringContaining('版本')] });

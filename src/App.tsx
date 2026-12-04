@@ -10,6 +10,7 @@ import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { EmptyState } from './components/EmptyState';
 import { applyTemplateMapping } from './core/templateMapping';
 import { applyDateOnly } from './core/dateOnly';
+import { resolveFileNamePattern } from './core/fileNamePattern';
 import { createRepeatZip } from './services/excelRepeat/zip';
 import { parseExcelRepeatConfig } from './services/excelRepeat/validate';
 import { renderTemplate, renderMergedTemplate } from './services/templateRenderer';
@@ -319,7 +320,8 @@ export default function App() {
         const parsed = parseExcelRepeatConfig(repeatJson);
         if (!parsed.ok) throw new Error(`该模板的重复导出配置无效：${parsed.errors.join('；')}，请修复或清空配置`);
         const { renderExcelRepeatRecords } = await import('./services/excelRepeat');
-        const result = await renderExcelRepeatRecords(tpl.buffer, records, tpl, parsed.config);
+        const repeatConfig = { ...parsed.config, fileName: resolveFileNamePattern(tpl.fileNamePattern, parsed.config) };
+        const result = await renderExcelRepeatRecords(tpl.buffer, records, tpl, repeatConfig);
         const output = result.files.length === 1 ? result.files[0] : await createRepeatZip(result.files, tpl.name);
         saveAs(output.blob, output.name);
         setExportWarnings(result.warnings);

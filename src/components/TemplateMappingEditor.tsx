@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { TemplateAuditReport } from '../phase1';
 import { DEFAULT_FILE_NAME_PATTERN, type TemplateMeta, type TemplateSettings } from '../types';
 import { DATE_ONLY_FORMAT } from '../core/dateOnly';
+import { resolveFileNamePattern } from '../core/fileNamePattern';
 import { parseExcelRepeatConfig } from '../services/excelRepeat/validate';
 import type { ExcelRepeatConfig } from '../services/excelRepeat/types';
 import type { RepeatRegion } from '../services/excelRepeat/types';
@@ -47,7 +48,7 @@ export function TemplateMappingEditor({
 
   useEffect(() => {
     setDraft(template?.fieldMappings ?? {});
-    setFileNamePattern(template?.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN);
+    setFileNamePattern(resolveFileNamePattern(template?.fileNamePattern, template?.excelRepeat));
     setDateOnly(template?.dateOnly ?? false);
     setExcelRepeatText(template?.excelRepeat !== undefined ? typeof template.excelRepeat === 'string' ? template.excelRepeat : JSON.stringify(template.excelRepeat, null, 2) : '');
     setActiveRegionIndex(0);
@@ -59,7 +60,7 @@ export function TemplateMappingEditor({
   }, [fieldNames]);
   const repeatParse = useMemo(() => excelRepeatText.trim() ? parseExcelRepeatConfig(excelRepeatText) : null, [excelRepeatText]);
   useEffect(() => {
-    const original = JSON.stringify({ mappings: template?.fieldMappings ?? {}, pattern: template?.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN, dateOnly: template?.dateOnly ?? false, repeat: template?.excelRepeat });
+    const original = JSON.stringify({ mappings: template?.fieldMappings ?? {}, pattern: resolveFileNamePattern(template?.fileNamePattern, template?.excelRepeat), dateOnly: template?.dateOnly ?? false, repeat: template?.excelRepeat });
     const current = JSON.stringify({ mappings: Object.fromEntries(Object.entries(draft).filter(([, value]) => value)), pattern: fileNamePattern.trim() || DEFAULT_FILE_NAME_PATTERN, dateOnly, repeat: excelRepeatText.trim() ? repeatParse?.ok ? repeatParse.config : excelRepeatText : undefined });
     onDirtyChange?.(original !== current);
   }, [draft, fileNamePattern, dateOnly, excelRepeatText, repeatParse, template, onDirtyChange]);
@@ -83,7 +84,7 @@ export function TemplateMappingEditor({
     let excelRepeat: ExcelRepeatConfig | undefined;
     if (excelRepeatText.trim()) {
       if (!repeatParse?.ok) throw new Error(repeatParse?.errors.join('；') || '重复区域配置无效');
-      excelRepeat = repeatParse.config;
+      excelRepeat = { ...repeatParse.config, fileName: fileNamePattern.trim() || DEFAULT_FILE_NAME_PATTERN };
     }
     return {
       fieldMappings: Object.fromEntries(Object.entries(draft).filter(([, value]) => value)),
@@ -183,7 +184,11 @@ export function TemplateMappingEditor({
         <span className="filename-rule-title">导出文件名规则</span>
         <input
           value={fileNamePattern}
-          onChange={(event) => setFileNamePattern(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setFileNamePattern(value);
+            if (repeatParse?.ok) updateVisualConfig((config) => ({ ...config, fileName: value || undefined }));
+          }}
           placeholder={DEFAULT_FILE_NAME_PATTERN}
           maxLength={120}
         />
@@ -202,7 +207,9 @@ export function TemplateMappingEditor({
           <div className="repeat-config-actions">
             <button type="button" className={repeatMode === 'visual' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => {
               if (repeatMode === 'json' && excelRepeatText.trim() && !repeatParse?.ok) return setMessage(`请先修正 JSON：${repeatParse?.errors.join('；')}`);
-              setMessage(null); setRepeatMode('visual');
+              setMessage(null);
+              if (repeatParse?.ok) setFileNamePattern(repeatParse.config.fileName ?? DEFAULT_FILE_NAME_PATTERN);
+              setRepeatMode('visual');
             }}>可视化</button>
             <button type="button" className={repeatMode === 'json' ? 'btn-primary btn-sm' : 'btn-secondary btn-sm'} onClick={() => {
               if (repeatMode === 'visual' && !visualConfig) return setMessage('当前配置无法解析，请检查 JSON');
@@ -210,20 +217,33 @@ export function TemplateMappingEditor({
             }}>JSON（高级）</button>
           </div>
           <div className="repeat-config-actions">
-            <button type="button" className="btn-secondary btn-sm" onClick={() => setExcelRepeatText(JSON.stringify(DOCKET_REPEAT_PRESET, null, 2))}>
+            <button type="button" className="btn-secondary btn-sm" onClick={applyDocketPreset}>
               填入制单示例配置
             </button>
             <button type="button" className="btn-secondary btn-sm" onClick={() => setExcelRepeatText('')}>清空配置</button>
           </div>
-          {repeatMode === 'json' ? <textarea aria-label="Excel 重复区域 JSON 配置" value={excelRepeatText} onChange={(event) => setExcelRepeatText(event.target.value)} rows={12} spellCheck={false} /> : visualConfig && (
+      {repeatMode === 'json' ? <textarea aria-label="Excel 重复区域 JSON 配置" value={excelRepeatText} onChange={(event) => {
+        const value = event.target.value;
+        setExcelRepeatText(value);
+        const parsed = value.trim() ? parseExcelRepeatConfig(value) : null;
+        if (parsed?.ok && parsed.config.fileName) setFileNamePattern(parsed.config.fileName);
+      }} rows={12} spellCheck={false} /> : visualConfig && (
             <div className="repeat-visual-editor">
               <label className="filename-rule"><span className="filename-rule-title">分文件依据</span>
                 <input list="repeat-field-options" value={(visualConfig.splitFileBy ?? []).join(', ')} placeholder="可留空；多个字段用逗号分隔" onChange={(event) => updateVisualConfig((config) => ({ ...config, splitFileBy: splitFields(event.target.value) }))} />
                 {hasUnknownField(visualConfig.splitFileBy ?? [], repeatFields) && <small>有字段名称不在模板或表字段中（仅警告）。</small>}
               </label>
-              <label className="filename-rule"><span className="filename-rule-title">文件名模板</span>
-                <input value={visualConfig.fileName ?? ''} onChange={(event) => updateVisualConfig((config) => ({ ...config, fileName: event.target.value || undefined }))} placeholder="留空使用模板名" />
-                <select className="mapping-select" aria-label="插入文件名字段占位符" value="" onChange={(event) => { if (event.target.value) updateVisualConfig((config) => ({ ...config, fileName: `${config.fileName ?? ''}{${event.target.value}}` })); }}><option value="">插入字段占位符</option>{repeatFields.map((field) => <option key={field} value={field}>{field}</option>)}</select>
+              <label className="filename-rule"><span className="filename-rule-title">导出文件名规则</span>
+                <input value={fileNamePattern} onChange={(event) => {
+                  const value = event.target.value;
+                  setFileNamePattern(value);
+                  updateVisualConfig((config) => ({ ...config, fileName: value || undefined }));
+                }} placeholder={DEFAULT_FILE_NAME_PATTERN} />
+                <select className="mapping-select" aria-label="插入文件名字段占位符" value="" onChange={(event) => { if (event.target.value) {
+                  const value = `${fileNamePattern}{${event.target.value}}`;
+                  setFileNamePattern(value);
+                  updateVisualConfig((config) => ({ ...config, fileName: value }));
+                } }}><option value="">插入字段占位符</option>{repeatFields.map((field) => <option key={field} value={field}>{field}</option>)}</select>
               </label>
               <datalist id="repeat-field-options">{repeatFields.map((field) => <option key={field} value={field} />)}</datalist>
               {visualConfig.regions.map((region, index) => <section className="repeat-region-card" key={`${index}:${region.id}`} onFocusCapture={() => setActiveRegionIndex(index)}>
@@ -242,7 +262,7 @@ export function TemplateMappingEditor({
               </section>)}
               <div className="repeat-config-actions">
                 <button type="button" className="btn-secondary btn-sm" onClick={() => updateVisualConfig((config) => ({ ...config, regions: [...config.regions, { id: nextRegionId(config.regions), range: 'A1:A1', direction: 'down' }] }))}>新增区域</button>
-                <button type="button" className="btn-secondary btn-sm" onClick={() => setExcelRepeatText(JSON.stringify(DOCKET_REPEAT_PRESET, null, 2))}>填入制单示例配置</button>
+                <button type="button" className="btn-secondary btn-sm" onClick={applyDocketPreset}>填入制单示例配置</button>
               </div>
               {visualConfig.regions.length > 0 && <ExcelRepeatPreview buffer={templateBuffer} config={visualConfig} activeIndex={activeRegionIndex} onChange={(index, patch) => updateRegion(index, patch)} onMergeCandidates={acceptMergeCandidates} />}
               <button type="button" className="btn-secondary btn-sm" onClick={handleSimulate} disabled={busy || !onSimulate || selectedRecordCount < 1}>{busy ? '试算中…' : '试算（不下载）'}</button>
@@ -277,6 +297,11 @@ export function TemplateMappingEditor({
 
   function updateRegion(index: number, patch: Partial<RepeatRegion>) {
     updateVisualConfig((config) => ({ ...config, regions: config.regions.map((region, i) => i === index ? { ...region, ...patch } : region) }));
+  }
+
+  function applyDocketPreset() {
+    setFileNamePattern(DOCKET_REPEAT_PRESET.fileName ?? DEFAULT_FILE_NAME_PATTERN);
+    setExcelRepeatText(JSON.stringify(DOCKET_REPEAT_PRESET, null, 2));
   }
 }
 
