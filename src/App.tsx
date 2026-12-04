@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { FieldType } from '@lark-base-open/js-sdk';
+import { useEffect, useRef, useState } from 'react';
 import { useTheme } from './hooks/useTheme';
 import { useSelection } from './hooks/useSelection';
 import { TemplateSelector } from './components/TemplateSelector';
@@ -10,10 +9,13 @@ import { ExportBar } from './components/ExportBar';
 import { PrintPreviewModal } from './components/PrintPreviewModal';
 import { EmptyState } from './components/EmptyState';
 import { applyTemplateMapping } from './core/templateMapping';
+import { applyDateOnly } from './core/dateOnly';
+import { createRepeatZip } from './services/excelRepeat/zip';
+import { parseExcelRepeatConfig } from './services/excelRepeat/validate';
 import { renderTemplate, renderMergedTemplate } from './services/templateRenderer';
 import {
   deleteTemplate,
-  ensureBuiltinTemplate,
+  ensureBuiltinTemplates,
   getTemplate,
   listTemplates,
   saveTemplate,
@@ -43,9 +45,13 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [exportNotice, setExportNotice] = useState('');
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
   const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const [templateAudit, setTemplateAudit] = useState<TemplateAuditReport | null>(null);
+  const [editorTemplateBuffer, setEditorTemplateBuffer] = useState<ArrayBuffer | undefined>();
+  const editorDirty = useRef(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryLoading, setLibraryLoading] = useState(false);
   const currentTemplate = templates.find((t) => t.id === selectedId) ?? null;
@@ -56,7 +62,7 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        await ensureBuiltinTemplate();
+        await ensureBuiltinTemplates();
         const list = await listTemplates();
         if (cancelled) return;
         setTemplates(list);
@@ -96,6 +102,16 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      if (!selectedId) { setEditorTemplateBuffer(undefined); return; }
+      const selectedTemplate = await getTemplate(selectedId);
+      if (!cancelled) setEditorTemplateBuffer(selectedTemplate?.format === 'xlsx' ? selectedTemplate.buffer : undefined);
+    })();
+    return () => { cancelled = true; };
+  }, [selectedId, templates]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
       const currentRecords = Array.isArray(data?.records) ? data.records : [];
       if (!selectedId || currentRecords.length === 0) {
         if (!cancelled) setTemplateAudit(null);
@@ -126,12 +142,14 @@ export default function App() {
   }, [data, selectedId, templates]);
 
   const reloadTemplates = async () => {
-    await ensureBuiltinTemplate();
+    await ensureBuiltinTemplates();
     const list = await listTemplates();
     setTemplates(list);
   };
 
   const handleUpload = async (file: File) => {
+    if (editorDirty.current && !window.confirm('当前模板有未保存的配置，继续上传会放弃修改。确定继续吗？')) return;
+    editorDirty.current = false;
     const format = file.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx';
     if (format === 'docx' && !file.name.toLowerCase().endsWith('.docx')) throw new Error('仅支持 .docx 和 .xlsx 模板');
     const buffer = await file.arrayBuffer();
@@ -143,6 +161,8 @@ export default function App() {
 
   // 从云端导入到本地
   const handleCloudImport = async (id: string) => {
+    if (editorDirty.current && !window.confirm('当前模板有未保存的配置，导入新模板会放弃修改。确定继续吗？')) return;
+    editorDirty.current = false;
     const tpl = await getCloudTemplate(id);
     if (!tpl) {
       setErrors(['下载云端模板失败']);
@@ -155,9 +175,12 @@ export default function App() {
       fileNamePattern: tpl.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
       format: tpl.format ?? 'docx',
       dateOnly: tpl.dateOnly ?? false,
+      excelRepeat: tpl.excelRepeat,
     });
     await reloadTemplates();
     setSelectedId(newId);
+    if (tpl.excelRepeatInvalidReason) setErrors([`该模板的重复导出配置无效：${tpl.excelRepeatInvalidReason}。该模板已导入，但导出会被阻止；请修复配置或清空配置。`]);
+    else setErrors([]);
     setLibraryOpen(false); // 导入后关闭弹窗
   };
 
@@ -168,6 +191,8 @@ export default function App() {
   };
 
   const handleDelete = async (id: string) => {
+    if (selectedId === id && editorDirty.current && !window.confirm('当前模板有未保存的配置，删除后无法保留修改。确定删除吗？')) return;
+    if (selectedId === id) editorDirty.current = false;
     await deleteTemplate(id);
     const list = await listTemplates();
     setTemplates(list);
@@ -177,14 +202,44 @@ export default function App() {
     }
   };
 
+  const handleSelectTemplate = (id: string | null) => {
+    if (editorDirty.current && !window.confirm('当前模板有未保存的配置，确定切换并放弃修改吗？')) return;
+    editorDirty.current = false;
+    setSelectedId(id);
+  };
+
+  const handleSimulate = async (templateId: string, settings: TemplateSettings) => {
+    if (!records.length) throw new Error('请先在多维表格中选择至少一条记录');
+    if (!settings.excelRepeat) throw new Error('请先配置重复区域');
+    const tpl = await getTemplate(templateId);
+    if (!tpl) throw new Error('模板不存在');
+    const { planExcelRepeatRecords } = await import('./services/excelRepeat');
+    const result = await planExcelRepeatRecords(tpl.buffer, records, tpl, settings.excelRepeat);
+    return { files: result.files, warnings: result.warnings };
+  };
+
   const handleSaveMappings = async (templateId: string, settings: TemplateSettings) => {
+    const tpl = await getTemplate(templateId);
+    if (settings.excelRepeat && tpl) {
+      const { validateExcelRepeatTemplate } = await import('./services/excelRepeat');
+      const validation = await validateExcelRepeatTemplate(tpl.buffer, settings.excelRepeat);
+      if (validation.length) throw new Error(validation.join('；'));
+    }
     await updateTemplateSettings(templateId, settings);
+    editorDirty.current = false;
     await reloadTemplates();
   };
 
   // 保存配置后在模板库选择一级文件夹，再确认上传。
   const handleSaveAndUpload = async (templateId: string, settings: TemplateSettings) => {
+    const tplBeforeSave = await getTemplate(templateId);
+    if (settings.excelRepeat && tplBeforeSave) {
+      const { validateExcelRepeatTemplate } = await import('./services/excelRepeat');
+      const validation = await validateExcelRepeatTemplate(tplBeforeSave.buffer, settings.excelRepeat);
+      if (validation.length) throw new Error(validation.join('；'));
+    }
     await updateTemplateSettings(templateId, settings);
+    editorDirty.current = false;
     await reloadTemplates();
     const tpl = await getTemplate(templateId);
     if (!tpl) {
@@ -208,7 +263,15 @@ export default function App() {
     if (!pending) return;
     const tpl = await getTemplate(pending.templateId);
     if (!tpl) throw new Error('本地模板不存在，请重新选择模板后再上传');
-    await saveCloudTemplate(
+      if (tpl.excelRepeat !== undefined) {
+      const stored = tpl.excelRepeat as unknown;
+      const parsed = parseExcelRepeatConfig(typeof stored === 'string' ? stored : JSON.stringify(stored));
+      if (!parsed.ok) throw new Error(`该模板的重复导出配置无效：${parsed.errors.join('；')}，请先修复或清空配置`);
+        const { validateExcelRepeatTemplate } = await import('./services/excelRepeat');
+      const validation = await validateExcelRepeatTemplate(tpl.buffer, parsed.config);
+      if (validation.length) throw new Error(validation.join('；'));
+    }
+    const uploaded = await saveCloudTemplate(
       tpl.name,
       tpl.buffer,
       tpl.fieldMappings ?? {},
@@ -216,10 +279,12 @@ export default function App() {
       folderId,
       tpl.format ?? 'docx',
       tpl.dateOnly ?? false,
+      tpl.excelRepeat,
     );
     await loadCloudTemplates();
     setPendingLibraryUpload(null);
     setErrors([]);
+    setExportNotice(uploaded.excelRepeatSynced ? '模板已上传到云端' : '模板已上传；重复导出配置仅保存在本机，云端模板不含该配置');
   };
 
   const doRenderOne = async (record: (typeof records)[number]): Promise<Blob | null> => {
@@ -243,7 +308,24 @@ export default function App() {
     if (records.length === 0) return;
     setBusy(true);
     setErrors([]);
+    setExportNotice('');
+    setExportWarnings([]);
     try {
+      const tpl = await getTemplate(selectedId!);
+      if (!tpl) throw new Error('模板不存在，请重新选择');
+      if (tpl.format === 'xlsx' && tpl.excelRepeat !== undefined) {
+        const repeatValue = tpl.excelRepeat as unknown;
+        const repeatJson = typeof repeatValue === 'string' ? repeatValue : JSON.stringify(repeatValue);
+        const parsed = parseExcelRepeatConfig(repeatJson);
+        if (!parsed.ok) throw new Error(`该模板的重复导出配置无效：${parsed.errors.join('；')}，请修复或清空配置`);
+        const { renderExcelRepeatRecords } = await import('./services/excelRepeat');
+        const result = await renderExcelRepeatRecords(tpl.buffer, records, tpl, parsed.config);
+        const output = result.files.length === 1 ? result.files[0] : await createRepeatZip(result.files, tpl.name);
+        saveAs(output.blob, output.name);
+        setExportWarnings(result.warnings);
+        setExportNotice(`已导出 ${result.files.length} 个文件${result.files.length > 1 ? '（ZIP）' : ''}${result.warnings.length ? `；有 ${result.warnings.length} 条警告` : ''}`);
+        return;
+      }
       for (const record of records) {
         const blob = await doRenderOne(record);
         if (blob) {
@@ -377,7 +459,7 @@ export default function App() {
       <TemplateSelector
         templates={templates}
         selectedId={selectedId}
-        onSelect={setSelectedId}
+        onSelect={handleSelectTemplate}
         onUpload={handleUpload}
         onDelete={handleDelete}
         onOpenLibrary={openLibrary}
@@ -389,6 +471,10 @@ export default function App() {
         fieldNames={records.flatMap((r) => (Array.isArray(r.fields) ? r.fields : []).map((f) => f.name))}
         onSave={handleSaveMappings}
         onSaveAndUpload={handleSaveAndUpload}
+        onSimulate={handleSimulate}
+        onDirtyChange={(dirty) => { editorDirty.current = dirty; }}
+        templateBuffer={editorTemplateBuffer}
+        selectedRecordCount={records.length}
       />
 
       {templateAudit && (
@@ -433,6 +519,8 @@ export default function App() {
           </ul>
         </div>
       )}
+      {exportNotice && <div className="alert no-print">{exportNotice}</div>}
+      {exportWarnings.length > 0 && <details className="alert no-print"><summary>查看导出警告</summary><ul>{exportWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
 
       <ExportBar
         format={currentTemplate?.format ?? 'docx'}
@@ -442,6 +530,7 @@ export default function App() {
         onPrint={handlePrint}
         disabled={!hasData || !selectedId}
         busy={busy}
+        repeatEnabled={currentTemplate?.format === 'xlsx' && currentTemplate.excelRepeat !== undefined}
       />
 
       <TemplateLibraryModal
@@ -470,25 +559,6 @@ export default function App() {
 
 function sanitizeFileName(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
-}
-
-function applyDateOnly(
-  data: Record<string, unknown>,
-  fields: Array<{ name: string; type: FieldType }>,
-  enabled: boolean,
-): Record<string, unknown> {
-  if (!enabled) return data;
-  const dateTypes = new Set([FieldType.DateTime, FieldType.CreatedTime, FieldType.ModifiedTime]);
-  const result = { ...data };
-  for (const field of fields) {
-    if (!dateTypes.has(field.type)) continue;
-    const value = result[field.name];
-    if (typeof value === 'string') {
-      const date = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
-      if (date) result[field.name] = date;
-    }
-  }
-  return result;
 }
 
 function buildExportFileName(data: Record<string, unknown>, pattern: string | undefined, format: 'docx' | 'xlsx' = 'docx'): string {

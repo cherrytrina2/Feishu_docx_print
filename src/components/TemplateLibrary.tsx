@@ -52,10 +52,15 @@ export function TemplateLibrary({
           : visibleTemplates.length === 0 ? <div className="library-empty">{selectedFolderId ? '此文件夹暂无模板' : '暂无云端模板'}</div>
           : visibleTemplates.map((tpl) => {
             const hasMappings = Boolean(tpl.fieldMappings && Object.keys(tpl.fieldMappings).length);
+            const repeatConfigured = tpl.excelRepeat !== undefined;
             return (
               <div key={tpl.id} className="library-item">
                 <div className="library-meta">
-                  <div className="library-name">{tpl.name}{hasMappings && <span className="library-badge">含映射</span>}</div>
+                  <div className="library-name">{tpl.name}{hasMappings && <span className="library-badge">含映射</span>}
+                    {isCloud && tpl.excelRepeatInvalidReason && <span className="library-badge library-badge-error" title={tpl.excelRepeatInvalidReason}>配置无效</span>}
+                    {isCloud && repeatConfigured && !tpl.excelRepeatInvalidReason && <span className="library-badge">含重复导出配置</span>}
+                  </div>
+                  {isCloud && tpl.excelRepeatInvalidReason && <div className="library-sub" role="note">配置错误：{tpl.excelRepeatInvalidReason}</div>}
                   <div className="library-sub">
                     {tpl.folderId ? `文件夹：${folderNames.get(tpl.folderId) ?? '未找到文件夹'} · ` : '未分类 · '}
                     命名：{tpl.fileNamePattern ?? '默认规则'}

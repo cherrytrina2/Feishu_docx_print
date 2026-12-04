@@ -5,6 +5,7 @@ import {
   type TemplateFolder,
   type TemplateMeta,
 } from '../types';
+import { parseExcelRepeatConfig } from './excelRepeat/validate';
 
 const TEMPLATE_TABLE_NAME = '模板库';
 const FOLDER_TABLE_NAME = '模板文件夹';
@@ -13,6 +14,7 @@ const FIELD_FILE = '模板文件';
 const FIELD_MAPPINGS = '映射配置';
 const FIELD_FILE_NAME_PATTERN = '导出命名规则';
 const FIELD_DATE_ONLY = '日期时间仅输出日期';
+const FIELD_EXCEL_REPEAT = 'Excel重复区域配置';
 const FIELD_FOLDER_ID = '文件夹ID';
 const FIELD_FOLDER_NAME = '文件夹名称';
 
@@ -22,6 +24,7 @@ type FieldIds = {
   mappings: string | null;
   fileNamePattern: string | null;
   dateOnly: string | null;
+  excelRepeat: string | null;
   folderId: string | null;
 };
 
@@ -49,12 +52,16 @@ async function getOrCreateTemplateTable(createIfMissing = false): Promise<ITable
         { name: FIELD_MAPPINGS, type: FieldType.Text },
         { name: FIELD_FILE_NAME_PATTERN, type: FieldType.Text },
         { name: FIELD_DATE_ONLY, type: FieldType.Text },
+        { name: FIELD_EXCEL_REPEAT, type: FieldType.Text },
         { name: FIELD_FOLDER_ID, type: FieldType.Text },
       ],
     });
     return bitable.base.getTableById(created.tableId);
   }
   await ensureTextFields(table, [FIELD_MAPPINGS, FIELD_FILE_NAME_PATTERN, FIELD_DATE_ONLY, FIELD_FOLDER_ID]);
+  if (createIfMissing) {
+    try { await ensureTextFields(table, [FIELD_EXCEL_REPEAT]); } catch { /* Cloud sync is optional when the schema cannot be changed. */ }
+  }
   return table;
 }
 
@@ -108,15 +115,39 @@ async function findFieldId(table: ITable, fieldName: string): Promise<string | n
 }
 
 async function getTemplateFieldIds(table: ITable): Promise<FieldIds> {
-  const [name, file, mappings, fileNamePattern, dateOnly, folderId] = await Promise.all([
+  const [name, file, mappings, fileNamePattern, dateOnly, excelRepeat, folderId] = await Promise.all([
     findFieldId(table, FIELD_NAME),
     findFieldId(table, FIELD_FILE),
     findFieldId(table, FIELD_MAPPINGS),
     findFieldId(table, FIELD_FILE_NAME_PATTERN),
     findFieldId(table, FIELD_DATE_ONLY),
+    findTextFieldId(table, FIELD_EXCEL_REPEAT),
     findFieldId(table, FIELD_FOLDER_ID),
   ]);
-  return { name, file, mappings, fileNamePattern, dateOnly, folderId };
+  return { name, file, mappings, fileNamePattern, dateOnly, excelRepeat, folderId };
+}
+
+async function findTextFieldId(table: ITable, fieldName: string): Promise<string | null> {
+  const result = await table.getFieldMetaList();
+  const field = (Array.isArray(result) ? result : []).find((item) => item?.name === fieldName);
+  return field?.type === FieldType.Text ? field.id ?? null : null;
+}
+
+function parseRepeatText(raw: string): Pick<TemplateMeta, 'excelRepeat' | 'excelRepeatInvalidReason'> {
+  if (!raw) return {};
+  const parsed = parseExcelRepeatConfig(raw);
+  return parsed.ok
+    ? { excelRepeat: parsed.config }
+    : { excelRepeat: raw as unknown as TemplateMeta['excelRepeat'], excelRepeatInvalidReason: parsed.errors.join('；') };
+}
+
+function cloudError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  if (/permission|forbidden|unauthorized|无权限|权限不足/.test(lower)) return '飞书权限不足，请确认你有模板库表的编辑权限。';
+  if (/network|fetch|timeout|网络|超时/.test(lower)) return '网络连接失败，请检查网络后重试。';
+  if (/field|字段|type/.test(lower)) return `云端字段配置有误：${message}`;
+  return message;
 }
 
 function extractFieldText(fields: Record<string, unknown>, fieldId: string | null): string {
@@ -231,6 +262,7 @@ export async function listCloudTemplates(): Promise<TemplateMeta[]> {
     const templates: TemplateMeta[] = [];
     for (const record of records) {
       if (!record?.recordId || !record.fields || !extractAttachmentInfo(record.fields, fieldIds.file)) continue;
+      const repeat = parseRepeatText(extractFieldText(record.fields, fieldIds.excelRepeat));
       templates.push({
         id: record.recordId,
         name: extractFieldText(record.fields, fieldIds.name) || '未命名模板',
@@ -241,6 +273,7 @@ export async function listCloudTemplates(): Promise<TemplateMeta[]> {
         folderId: extractFieldText(record.fields, fieldIds.folderId) || undefined,
         format: extractAttachmentInfo(record.fields, fieldIds.file)?.name?.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx',
         dateOnly: extractFieldText(record.fields, fieldIds.dateOnly) === 'true',
+        ...repeat,
       });
     }
     return templates;
@@ -264,6 +297,7 @@ export async function getCloudTemplate(id: string): Promise<StoredTemplate | und
     if (!url) return undefined;
     const response = await fetch(url);
     if (!response.ok) throw new Error(`附件下载失败 HTTP ${response.status}`);
+    const repeat = parseRepeatText(extractFieldText(record.fields, fieldIds.excelRepeat));
     return {
       id,
       name: extractFieldText(record.fields, fieldIds.name) || '未命名模板',
@@ -275,6 +309,7 @@ export async function getCloudTemplate(id: string): Promise<StoredTemplate | und
       folderId: extractFieldText(record.fields, fieldIds.folderId) || undefined,
       format: attachment.name?.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx',
       dateOnly: extractFieldText(record.fields, fieldIds.dateOnly) === 'true',
+      ...repeat,
     };
   } catch (error) {
     throw new Error('下载模板失败：' + (error instanceof Error ? error.message : String(error)));
@@ -290,9 +325,15 @@ export async function saveCloudTemplate(
   folderId: string,
   format: 'docx' | 'xlsx' = 'docx',
   dateOnly = false,
-): Promise<string> {
+  excelRepeat?: TemplateMeta['excelRepeat'],
+): Promise<{ id: string; excelRepeatSynced: boolean }> {
   const normalizedFolderId = folderId.trim();
   if (!normalizedFolderId) throw new Error('请选择要上传到的文件夹');
+  const repeatJson = excelRepeat === undefined ? '' : typeof excelRepeat === 'string' ? excelRepeat : JSON.stringify(excelRepeat);
+  if (repeatJson) {
+    const parsed = parseExcelRepeatConfig(repeatJson);
+    if (!parsed.ok) throw new Error(`该模板的重复导出配置无效：${parsed.errors.join('；')}`);
+  }
   try {
     const table = await getOrCreateTemplateTable(true);
     if (!table) throw new Error('无法创建模板库表');
@@ -312,27 +353,31 @@ export async function saveCloudTemplate(
     if (!fileToken) throw new Error('文件上传失败');
     const mappings = fieldMappings ?? {};
     const pattern = normalizePattern(fileNamePattern);
-    const recordId = await table.addRecord({
-      fields: {
+    const recordFields: Record<string, unknown> = {
         [fieldIds.name]: [{ type: 'text', text: name }],
         [fieldIds.file]: [{ token: fileToken, name: fileName, size: buffer.byteLength, type: format, timeStamp: Date.now() }],
         [fieldIds.mappings]: [{ type: 'text', text: JSON.stringify(mappings) }],
         [fieldIds.fileNamePattern]: [{ type: 'text', text: pattern }],
         [fieldIds.dateOnly]: [{ type: 'text', text: String(dateOnly) }],
         [fieldIds.folderId]: [{ type: 'text', text: normalizedFolderId }],
-      },
-    } as unknown as IRecordValue);
-    const saved = await table.getRecordById(recordId);
-    if (!saved?.fields ||
-      !sameMappings(extractMappingsField(saved.fields, fieldIds.mappings), mappings) ||
-      extractFieldText(saved.fields, fieldIds.fileNamePattern) !== pattern ||
-      extractFieldText(saved.fields, fieldIds.folderId) !== normalizedFolderId ||
-      extractFieldText(saved.fields, fieldIds.dateOnly) !== String(dateOnly)) {
-      throw new Error('模板已上传，但配置回读不一致，请重试');
+    };
+    if (fieldIds.excelRepeat) recordFields[fieldIds.excelRepeat] = [{ type: 'text', text: repeatJson }];
+    const recordId = await table.addRecord({ fields: recordFields } as unknown as IRecordValue);
+    try {
+      const saved = await table.getRecordById(recordId);
+      if (!saved?.fields ||
+        !sameMappings(extractMappingsField(saved.fields, fieldIds.mappings), mappings) ||
+        extractFieldText(saved.fields, fieldIds.fileNamePattern) !== pattern ||
+        extractFieldText(saved.fields, fieldIds.folderId) !== normalizedFolderId ||
+        extractFieldText(saved.fields, fieldIds.dateOnly) !== String(dateOnly) ||
+        (fieldIds.excelRepeat && extractFieldText(saved.fields, fieldIds.excelRepeat) !== repeatJson)) throw new Error('模板已上传，但配置回读不一致');
+    } catch (error) {
+      try { await table.deleteRecord(recordId); } catch { /* Best effort cleanup; never hide the original upload error. */ }
+      throw error;
     }
-    return recordId;
+    return { id: recordId, excelRepeatSynced: excelRepeat === undefined || Boolean(fieldIds.excelRepeat) };
   } catch (error) {
-    throw new Error('上传模板失败：' + (error instanceof Error ? error.message : String(error)));
+    throw new Error('上传模板失败：' + cloudError(error));
   }
 }
 

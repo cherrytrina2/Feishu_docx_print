@@ -10,7 +10,7 @@
 - 📝 **Word 模板渲染**：用 docxtemplater 把字段值灌入 `.docx` 模板，支持文本/循环/条件
 - 📊 **Excel 模板渲染**：把字段值写入 `.xlsx` 模板单元格，保留样式、公式和工作表布局
 - 🖼️ **图片插入**：附件字段（印章、Logo）通过 `{%字段名}` 插入到 Word
-- 📁 **模板管理**：内置默认运费发票模板，支持上传 `.docx` / `.xlsx` 模板（存浏览器 IndexedDB）
+- 📁 **模板管理**：内置制单信息 Excel 示例，支持上传 `.docx` / `.xlsx` 模板（存浏览器 IndexedDB）
 - 🖨️ **打印预览**：生成 docx 后用 docx-preview 渲染，调起浏览器打印对话框
 - 🌗 **深浅主题**：跟随飞书多维表格主题切换
 
@@ -37,10 +37,10 @@ npm install
 # 本地开发（默认端口 5173）
 npm run dev
 
-# 构建（会先生成内置模板再打包）
+# 构建（会先生成制单信息示例模板再打包）
 npm run build
 
-# 仅重新生成内置默认模板
+# 仅重新生成制单信息示例模板
 npm run gen:template
 ```
 
@@ -103,7 +103,9 @@ npm run gen:template
 
 ### Excel 模板
 
-上传 `.xlsx` 模板，在目标单元格中写 `{字段名}`。导出时会替换所有工作表中的占位符，并按每条选中记录分别生成文件。Excel 模板暂不支持循环行、图片占位符或旧版 `.xls` 文件。
+上传 `.xlsx` 模板，在目标单元格中写 `{字段名}`。未配置重复区域时，仍按每条选中记录分别生成文件。模板详情的「分组与区块复制」提供可视化表单与 JSON 高级模式，可设置分文件依据、区域范围、方向、分组/排序字段并预览 Excel 网格；选择记录后可试算文件名、区块数与警告，不会下载文件。多个正式输出文件会打成一个 ZIP。内置「制单信息示例」模板包含一套可编辑的预设配置。
+
+重复区域占位符支持 `{字段名|join:sep=/}`、`{字段名|join:sep=/,prefix=前缀字段}` 和 `|ifMulti`。配置字段指模板映射后的名称。导出前会检查范围、合并单元格和目标内容；带图片、形状或切片器的 Excel 文件经 ExcelJS 保存后可能丢失这些对象。纵向扩展不会自动移动页脚或公式，须确保目标范围不覆盖现有内容。
 
 ## 字段类型映射
 
@@ -115,7 +117,7 @@ npm run gen:template
 | 数字 / 货币 / 进度 / 评分 | 数值字符串 |
 | 单选 | 选项文本 |
 | 多选 | 用 `、` 连接 |
-| 日期 / 创建时间 / 修改时间 | `YYYY-MM-DD` 或 `YYYY-MM-DD HH:mm` |
+| 日期 / 创建时间 / 修改时间 | 默认格式不变；开启“仅输出日期”时为 `YYYY/MM/DD` |
 | 复选框 | 是 / 否 |
 | 人员 | 用 `、` 连接姓名 |
 | 电话 / 邮箱 | 原文 |
@@ -123,11 +125,13 @@ npm run gen:template
 | 自动编号 | 原文 |
 | 附件 | 取第一个附件作为图片（`{%字段名}`） |
 
+云端模板库使用文本字段 `Excel重复区域配置` 保存重复导出配置 JSON。上传会新建云端模板记录，导入会新建本地副本；若该文本字段不存在或类型不符，普通模板读写仍可用，但重复导出配置不会同步。云端列表会标记含有的配置及无法解析的配置。
+
 ## 项目结构
 
 ```
-├── public/templates/default-invoice.docx   # 内置默认模板（由 scripts 生成）
-├── scripts/generate-template.mjs           # 内置模板生成脚本
+├── public/templates/docket-template.xlsx   # 制单信息示例模板
+├── scripts/generate-docket-template.mjs    # 制单信息 Excel 示例生成脚本
 ├── src/
 │   ├── App.tsx                             # 主界面
 │   ├── components/                         # UI 组件
@@ -137,6 +141,7 @@ npm run gen:template
 │   │   ├── attachmentService.ts            # 附件转二进制
 │   │   ├── templateRenderer.ts             # docxtemplater 渲染
 │   │   ├── excelTemplateRenderer.ts        # Excel 模板渲染
+│   │   └── excelRepeat/                    # Excel 重复区域、分组、校验与复制
 │   │   └── templateStore.ts                # IndexedDB 模板存储
 │   ├── hooks/                              # useTheme / useSelection
 │   └── types.ts

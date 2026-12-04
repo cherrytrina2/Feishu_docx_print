@@ -1,4 +1,5 @@
 import type { FieldType } from '@lark-base-open/js-sdk';
+import type { ExcelRepeatConfig } from './services/excelRepeat/types';
 
 /** 模板元信息（不含二进制，用于列表展示） */
 export interface TemplateMeta {
@@ -13,6 +14,8 @@ export interface TemplateMeta {
   folderId?: string;
   format?: 'docx' | 'xlsx';
   dateOnly?: boolean;
+  excelRepeat?: ExcelRepeatConfig;
+  excelRepeatInvalidReason?: string;
 }
 
 /** 存储在 IndexedDB 中的完整模板（含二进制） */
@@ -32,6 +35,7 @@ export interface TemplateSettings {
   fieldMappings: Record<string, string>;
   fileNamePattern: string;
   dateOnly: boolean;
+  excelRepeat?: ExcelRepeatConfig;
 }
 
 export const DEFAULT_FILE_NAME_PATTERN = '运费发票-{主单号}-{分单号}';

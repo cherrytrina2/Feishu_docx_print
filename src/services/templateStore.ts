@@ -5,6 +5,7 @@ import {
   type TemplateMeta,
   type TemplateSettings,
 } from '../types';
+import { DOCKET_REPEAT_PRESET } from '../config/docketRepeat';
 
 interface TemplateDB extends DBSchema {
   templates: {
@@ -17,8 +18,9 @@ interface TemplateDB extends DBSchema {
 const DB_NAME = 'invoice-plugin-db';
 const DB_VERSION = 1;
 const STORE = 'templates';
-const BUILTIN_TEMPLATE_ID = 'builtin-freight-invoice';
-const BUILTIN_TEMPLATE_NAME = '运费发票模版';
+const REMOVED_BUILTIN_TEMPLATE_ID = 'builtin-freight-invoice';
+const DOCKET_TEMPLATE_ID = 'builtin-docket-template';
+const DOCKET_TEMPLATE_NAME = '制单信息示例';
 
 let dbPromise: Promise<IDBPDatabase<TemplateDB>> | null = null;
 
@@ -50,6 +52,7 @@ export async function listTemplates(): Promise<TemplateMeta[]> {
       fileNamePattern: t.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
       format: t.format ?? 'docx',
       dateOnly: t.dateOnly ?? false,
+      excelRepeat: t.excelRepeat,
     }))
     .sort((a, b) => {
       if (a.isBuiltin !== b.isBuiltin) return a.isBuiltin ? -1 : 1;
@@ -71,6 +74,7 @@ export interface NewTemplateInput {
   fileNamePattern?: string;
   format?: 'docx' | 'xlsx';
   dateOnly?: boolean;
+  excelRepeat?: StoredTemplate['excelRepeat'];
 }
 
 export async function saveTemplate(input: NewTemplateInput): Promise<string> {
@@ -86,6 +90,7 @@ export async function saveTemplate(input: NewTemplateInput): Promise<string> {
     fileNamePattern: normalizeFileNamePattern(input.fileNamePattern),
     format: input.format ?? 'docx',
     dateOnly: input.dateOnly ?? false,
+    excelRepeat: input.excelRepeat,
   };
   await db.put(STORE, record);
   return id;
@@ -117,6 +122,7 @@ export async function updateTemplateSettings(
     fieldMappings: settings.fieldMappings ?? {},
     fileNamePattern: normalizeFileNamePattern(settings.fileNamePattern),
     dateOnly: settings.dateOnly ?? false,
+    excelRepeat: settings.excelRepeat,
   });
 }
 
@@ -129,25 +135,26 @@ export async function deleteTemplate(id: string): Promise<void> {
   await db.delete(STORE, id);
 }
 
-export async function ensureBuiltinTemplate(): Promise<void> {
-  const response = await fetch('./templates/default-invoice.docx');
-  if (!response.ok) {
-    throw new Error(`内置模板加载失败 HTTP ${response.status}`);
-  }
-
-  const buffer = await response.arrayBuffer();
+export async function ensureBuiltinTemplates(): Promise<void> {
   const db = await getDB();
-  const existing = await db.get(STORE, BUILTIN_TEMPLATE_ID);
+  // Remove the former built-in freight invoice from existing browser databases.
+  await db.delete(STORE, REMOVED_BUILTIN_TEMPLATE_ID);
 
+  const docketResponse = await fetch('./templates/docket-template.xlsx');
+  if (!docketResponse.ok) throw new Error(`制单信息示例模板加载失败 HTTP ${docketResponse.status}`);
+  const docketBuffer = await docketResponse.arrayBuffer();
+  const docketExisting = await db.get(STORE, DOCKET_TEMPLATE_ID);
   await db.put(STORE, {
-    id: BUILTIN_TEMPLATE_ID,
-    name: BUILTIN_TEMPLATE_NAME,
+    id: DOCKET_TEMPLATE_ID,
+    name: DOCKET_TEMPLATE_NAME,
     isBuiltin: true,
-    buffer,
-    createdAt: existing?.createdAt ?? 0,
-    fieldMappings: existing?.fieldMappings ?? {},
-    fileNamePattern: existing?.fileNamePattern ?? DEFAULT_FILE_NAME_PATTERN,
-    dateOnly: existing?.dateOnly ?? false,
+    format: 'xlsx',
+    buffer: docketBuffer,
+    createdAt: docketExisting?.createdAt ?? 0,
+    fieldMappings: docketExisting?.fieldMappings ?? {},
+    fileNamePattern: docketExisting?.fileNamePattern ?? DOCKET_REPEAT_PRESET.fileName,
+    dateOnly: docketExisting?.dateOnly ?? false,
+    excelRepeat: docketExisting ? docketExisting.excelRepeat : DOCKET_REPEAT_PRESET,
   });
 }
 

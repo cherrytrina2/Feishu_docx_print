@@ -6,6 +6,7 @@ interface ExportBarProps {
   onPrint: () => void;
   disabled: boolean;
   busy: boolean;
+  repeatEnabled?: boolean;
 }
 
 export function ExportBar({
@@ -16,6 +17,7 @@ export function ExportBar({
   onPrint,
   disabled,
   busy,
+  repeatEnabled = false,
 }: ExportBarProps) {
   const isMulti = recordCount > 1;
   const kind = format === 'xlsx' ? 'Excel' : 'Word';
@@ -28,7 +30,7 @@ export function ExportBar({
         disabled={disabled || busy}
         className="btn-primary"
       >
-        {busy ? '生成中…' : isMulti ? `逐条下载 ${kind}` : `生成并下载 ${kind}`}
+        {busy ? '生成中…' : repeatEnabled ? '批量导出' : isMulti ? `逐条下载 ${kind}` : `生成并下载 ${kind}`}
       </button>
       {format === 'docx' && isMulti && onDownloadAll && (
         <button
